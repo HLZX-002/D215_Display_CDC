@@ -212,12 +212,15 @@ struct aic_pinmux aic_pinmux_config[] = {
     {3, PIN_PULL_DIS, 3, "PD.26"},
     {3, PIN_PULL_DIS, 3, "PD.27"},
 
-    {1, PIN_PULL_DIS, 3, "PE.3"},   
-    {1, PIN_PULL_DIS, 3, "PE.4"},
-    {1, PIN_PULL_DIS, 3, "PE.5"},
-    {1, PIN_PULL_DIS, 3, "PE.6"}, 
-    {1, PIN_PULL_DIS, 3, "PE.7"},     
-    {1, PIN_PULL_DIS, 3, "PE.14"},       
+    /* VMAXA51 C123HAX: SLEEP=PE.7 ON=PE.6 RESET=PE.11 FCS=PE.10
+     * TEST=PE.8 IOVCC=PE.14 LVDSON=PE.15 */
+    {1, PIN_PULL_DIS, 3, "PE.6"},
+    {1, PIN_PULL_DIS, 3, "PE.7"},
+    {1, PIN_PULL_DIS, 3, "PE.8"},
+    {1, PIN_PULL_DIS, 3, "PE.10"},
+    {1, PIN_PULL_DIS, 3, "PE.11"},
+    {1, PIN_PULL_DIS, 3, "PE.14"},
+    {1, PIN_PULL_DIS, 3, "PE.15"},
 #endif
 
 #ifdef AIC_DISP_MIPI_DSI
@@ -241,8 +244,8 @@ struct aic_pinmux aic_pinmux_config[] = {
      */
 #if defined(AIC_SCREEN_VMAXC16_9_16) || defined(AIC_SCREEN_VMAX17_11_88) || \
     defined(AIC_SCREEN_VMAXA52_5_2) || defined(AIC_SCREEN_VMAXC50_6) || \
-    defined(AIC_SCREEN_VMAXC56_7) || defined(AIC_SCREEN_VMAXC32_10_95) || defined(AIC_SCREEN_VMAXA27_7) || \
-    defined(AIC_SCREEN_VMAXC55_5_99) || defined(AIC_SCREEN_VMAXC57_7)
+    defined(AIC_SCREEN_VMAXC56_7) || defined(AIC_SCREEN_VMAXC32_10_95) || defined(AIC_SCREEN_VMAXC13_8_8) || \
+    defined(AIC_SCREEN_VMAXA27_7) || defined(AIC_SCREEN_VMAXC55_5_99) || defined(AIC_SCREEN_VMAXC57_7)
     /* ST7703 style, 3 pins: IOVCC / ON / RESET (PE.1 / PE.2 / PE.6) */
     {1, PIN_PULL_DIS, 3, AIC_JD9365_IOVCC_PIN},
     {1, PIN_PULL_DIS, 3, AIC_JD9365_ON_PIN},
@@ -332,7 +335,6 @@ struct aic_pinmux aic_pinmux_config[] = {
 #endif
 #ifdef AIC_USING_AUDIO
 #ifdef AIC_AUDIO_PLAYBACK
-    {4, PIN_PULL_DIS, 3, "PE.11"},
     {1, PIN_PULL_DIS, 3, AIC_AUDIO_PA_ENABLE_GPIO},
 #endif
 #ifdef AIC_AUDIO_DMIC

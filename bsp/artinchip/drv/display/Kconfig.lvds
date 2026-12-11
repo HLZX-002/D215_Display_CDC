@@ -6,22 +6,22 @@ menu "LVDS interface options"
     depends on AIC_DISP_LVDS
     depends on AIC_SIMPLE_PANEL
 
+# The VMAXA51/Z123011 panel selects its LVDS format in the panel source file
+# together with VMAX51_PANEL_SELECT.  Hide this menu for those screens so it
+# cannot contradict the value actually programmed into the LVDS controller.
 choice
     prompt "lvds mode"
-    default AIC_LVDS_JEIDA_18BIT if AIC_SCREEN_VMAXA51_12_3
     default AIC_LVDS_NS
-    depends on AIC_DISP_LVDS
+    depends on AIC_DISP_LVDS && !AIC_SCREEN_VMAXA51_12_3 && !AIC_SCREEN_VMAXA51_12_3_Z123011
 
 config AIC_LVDS_NS
     bool "vesa-24"
-    depends on AIC_SCREEN_VMAXA44_19 || AIC_SCREEN_VMAXC63_12_6
 
 config AIC_LVDS_JEIDA_24BIT
     bool "jeida-24"
 
 config AIC_LVDS_JEIDA_18BIT
     bool "jeida-18"
-    depends on AIC_SCREEN_VMAXA51_12_3
 endchoice
 
 config AIC_LVDS_MODE
@@ -29,10 +29,11 @@ config AIC_LVDS_MODE
     default 0     if AIC_LVDS_NS
     default 1     if AIC_LVDS_JEIDA_24BIT
     default 2     if AIC_LVDS_JEIDA_18BIT
+    default 0     if AIC_SCREEN_VMAXA51_12_3 || AIC_SCREEN_VMAXA51_12_3_Z123011
 
 choice
     prompt "lvds link mode"
-    default AIC_LVDS_DUAL_LINK if AIC_SCREEN_VMAXA44_19 || AIC_SCREEN_VMAXA51_12_3 || AIC_SCREEN_VMAXC63_12_6
+    default AIC_LVDS_DUAL_LINK if AIC_SCREEN_VMAXA51_12_3 || AIC_SCREEN_VMAXA51_12_3_Z123011
     default AIC_LVDS_LINK_1 if AIC_DE_DRV_V10
     default AIC_LVDS_LINK_0 if AIC_DE_DRV_V11
     depends on AIC_DISP_LVDS
@@ -52,7 +53,7 @@ config AIC_LVDS_DOUBLE_SCREEN
 config AIC_LVDS_DUAL_LINK
     bool "dual link"
     depends on AIC_DE_DRV_V10
-    depends on AIC_SCREEN_VMAXA44_19 || AIC_SCREEN_VMAXA51_12_3 || AIC_SCREEN_VMAXC63_12_6
+    depends on AIC_SCREEN_VMAXA51_12_3 || AIC_SCREEN_VMAXA51_12_3_Z123011
 endchoice
 
 config AIC_LVDS_LINK_MODE
@@ -61,5 +62,13 @@ config AIC_LVDS_LINK_MODE
     default 1     if AIC_LVDS_LINK_1
     default 2     if AIC_LVDS_DOUBLE_SCREEN
     default 3     if AIC_LVDS_DUAL_LINK
+
+# Kept for other LVDS panels.  The VMAXA51/Z123011 panel uses
+# VMAX51_LVDS_LINK_SWAP from its source file (bound to VMAX51_PANEL_SELECT).
+config AIC_LVDS_LINK_SWAP_EN
+    int
+    default 1     if AIC_SCREEN_VMAXA51_12_3
+    default 0     if AIC_SCREEN_VMAXA51_12_3_Z123011
+    default 0
 
 endmenu

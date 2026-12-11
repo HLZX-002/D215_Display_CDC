@@ -16,6 +16,7 @@
 #define USB_CDC_STORAGE_QUEUE_DEPTH 4
 #define USB_CDC_STORAGE_THREAD_STK  2048
 #define USB_CDC_STORAGE_THREAD_PRIO 20
+#define USB_CDC_SN_MODEL_PREFIX_LEN 7
 
 enum usb_cdc_storage_req_type {
     USB_CDC_STORAGE_REQ_SN,
@@ -138,47 +139,65 @@ static void update_sn_cache(const uint8_t *sn)
     rt_hw_interrupt_enable(level);
 }
 
+static bool write_sn_to_flash(const uint8_t *sn);
+
 static void init_sn_cache(void)
 {
     uint8_t sn[USB_CDC_SN_FLASH_LEN];
     int read_len;
+    bool part_ok;
 
     if (s_sn_cache_ready) {
         return;
     }
 
     /*
-     * A provisioned SN in the user partition must take precedence over the
-     * firmware default.  Both the production flash tool and the CDC command
-     * write the same 26-byte payload at offset 0 (byte 26 is padding).
-     *
      * Keep all NOR access here, before USB endpoints are active.  Runtime USB
      * callbacks only read s_sn_cache and therefore never contend for the NOR
      * or filesystem lock.
+     *
+     * Boot-time SN policy:
+     *   - stored SN is valid and its model prefix matches the firmware
+     *     default -> keep the stored SN.  The production flash tool may have
+     *     incremented the serial suffix; overwriting it would lose that.
+     *   - stored SN is invalid or of a different model -> replace it with the
+     *     firmware default and persist to flash immediately.
      */
     memset(sn, 0, sizeof(sn));
-    if (user_part_init()) {
+    part_ok = user_part_init();
+    if (part_ok) {
         read_len = fal_partition_read(s_user_part, 0, sn, sizeof(sn));
         if (read_len == (int)sizeof(sn) &&
             is_valid_sn_payload(sn, USB_CDC_SN_PAYLOAD_LEN)) {
-            /* Normalize the non-protocol padding byte for legacy images and
-             * flash tools which only program the 26-byte SN payload. */
-            sn[USB_CDC_SN_FLASH_LEN - 1] = ' ';
-            update_sn_cache(sn);
-            rt_kprintf("cdc storage: loaded SN from user partition: %.*s\n",
-                       USB_CDC_SN_PAYLOAD_LEN, sn);
-            return;
-        }
-
-        if (read_len != (int)sizeof(sn)) {
+            if (memcmp(sn, USB_CDC_DEFAULT_SN,
+                       USB_CDC_SN_MODEL_PREFIX_LEN) == 0) {
+                /* Normalize the non-protocol padding byte for legacy images
+                 * and flash tools which only program the 26-byte payload. */
+                sn[USB_CDC_SN_FLASH_LEN - 1] = ' ';
+                update_sn_cache(sn);
+                rt_kprintf("cdc storage: loaded SN from user partition: %.*s\n",
+                           USB_CDC_SN_PAYLOAD_LEN, sn);
+                return;
+            }
+            rt_kprintf("cdc storage: SN model mismatch, use firmware default\n");
+        } else if (read_len != (int)sizeof(sn)) {
             rt_kprintf("cdc storage: read SN failed, use firmware default\n");
         } else {
             rt_kprintf("cdc storage: no valid saved SN, use firmware default\n");
         }
+    } else {
+        rt_kprintf("cdc storage: user partition unavailable, use firmware default\n");
     }
 
     fill_default_sn((char *)sn, sizeof(sn));
     update_sn_cache(sn);
+
+    /* Persist the effective SN at once: a mismatched model or blank flash
+     * must not survive a reboot, and production units need the current SN
+     * on flash for the next boot. */
+    if (part_ok && !write_sn_to_flash(sn)) {
+        rt_kprintf("cdc storage: failed to persist default SN\n");
+    }
 }
 
 static size_t get_user_erase_block_size(void)

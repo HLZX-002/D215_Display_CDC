@@ -6,264 +6,265 @@
 #include <rtthread.h>
 #include <rtdef.h>
 #include <rtdevice.h>
+#include <rthw.h>
 #include <aic_log.h>
 
-extern bool dtr_enable;
-extern bool ep_tx_busy_flag;
+/* Owned by the CDC composite template (cdc_acm_template*.c).  The exact
+ * qualifiers are repeated here so the compiler cannot cache stale values. */
+extern volatile uint8_t dtr_enable;
+extern volatile bool ep_tx_busy_flag;
+
+/* Declared explicitly (identical to common/usb_dc.h and the CDC template)
+ * instead of adding a cherryusb include path to this module. */
+uint8_t runtime_in_ep(void);
+int usbd_ep_start_write(const uint8_t ep, const uint8_t *data, uint32_t data_len);
+
+/* Published by usb_mode_set_runtime(): true only while the product is in the
+ * CDC runtime mode, i.e. exactly when the panel driver is allowed to report
+ * coordinates to the host. */
+extern volatile bool touch_data_enabled;
 
 #if defined(AIC_USB_OSD_TOUCH_ENABLE)
 /* V1.64: the whole CDC touch-report path is compiled out for display-only
  * products built with CONFIG_AIC_USB_OSD_TOUCH_ENABLE=n.  The stubs below
  * keep the USB callbacks and the touch-panel driver linked unchanged; the
  * host simply never receives Touch[D]/Touch[U] reports. */
-#define TOUCH_QUEUE_SIZE   10   // 增加队列深度
-#define TOUCH_PACKET_SIZE  32   // 单个数据包最大长度
 
-/* 触摸事件结构体 */
+/* Same depth as the V1.62 14.5" build that reports touch correctly. */
+#define TOUCH_QUEUE_SIZE   64
+#define TOUCH_PACKET_SIZE  32
+
 typedef struct {
     char data[TOUCH_PACKET_SIZE];
     uint16_t len;
-    int8_t id;           // 触摸点ID
-    bool is_down;        // 按下/抬起标志
-    uint32_t timestamp;  // 时间戳
+    int8_t id;
+    bool is_down;
+    uint32_t timestamp;
 } touch_event_t;
 
-/* 触摸数据队列结构 */
 static struct {
     touch_event_t events[TOUCH_QUEUE_SIZE];
     uint8_t head;
     uint8_t tail;
     uint8_t count;
-    rt_mutex_t mutex;
-} touch_queue = {0};
+} touch_queue;
 
-/* 初始化触摸队列 */
+/* USB DMA must keep the submitted buffer valid until the IN callback, so the
+ * packet is copied out of the ring here instead of being sent in place. */
+static touch_event_t touch_tx_event;
+static volatile bool touch_tx_in_flight;
+static volatile rt_tick_t touch_tx_start_tick;
+
+/* A completion can be lost (host stops polling, endpoint aborted).  Without a
+ * bound the in-flight flag stays set and reporting never resumes while the
+ * panel keeps producing events. */
+#define TOUCH_TX_TIMEOUT_MS 500
+
+static bool touch_queue_coalesce_move(const touch_event_t *event)
+{
+    uint8_t offset;
+
+    if (!event->is_down)
+        return false;
+
+    /* Keep only the newest pending coordinate for one continuous contact. */
+    for (offset = 0; offset < touch_queue.count; offset++) {
+        uint8_t index = (touch_queue.tail + TOUCH_QUEUE_SIZE - 1 - offset) %
+                        TOUCH_QUEUE_SIZE;
+
+        if (touch_queue.events[index].id != event->id)
+            continue;
+        if (!touch_queue.events[index].is_down)
+            break;
+
+        touch_queue.events[index] = *event;
+        return true;
+    }
+
+    return false;
+}
+
+static int format_touch_data(char *buf, int buf_size, int8_t id,
+                             int16_t x, int16_t y, bool is_down)
+{
+    return snprintf(buf, buf_size, "Touch[%s],%d,%d,%d\n",
+                    is_down ? "D" : "U", id, x, y);
+}
+
+static void touch_try_send(void)
+{
+    rt_base_t level;
+    bool start_write = false;
+    int ret;
+
+    level = rt_hw_interrupt_disable();
+
+    /* Recover from a lost IN completion (host stopped polling, endpoint
+     * aborted by a reset/DTR toggle).  in_flight is only ever set below by
+     * this function, so clearing ep_tx_busy_flag here cannot disturb a
+     * control response - a response never sets in_flight. */
+    if (touch_tx_in_flight) {
+        if (!ep_tx_busy_flag ||
+            (rt_tick_t)(rt_tick_get() - touch_tx_start_tick) >
+                rt_tick_from_millisecond(TOUCH_TX_TIMEOUT_MS)) {
+            touch_tx_in_flight = false;
+            ep_tx_busy_flag = false;
+        }
+    }
+
+    /*
+     * Transmit gate: CDC runtime mode OR an open host port.
+     *
+     * dtr_enable alone is not enough - USBD_EVENT_SUSPEND clears it, and a bus
+     * suspend during idle CDC operation would then silence touch reporting
+     * permanently even though the tool is still open.  touch_data_enabled is
+     * the authoritative "we are in CDC mode and owe the host coordinates"
+     * flag, published by usb_mode_set_runtime().  The in-flight timeout above
+     * recovers the endpoint if a write lands while the bus is suspended.
+     */
+    if (!touch_tx_in_flight && !ep_tx_busy_flag &&
+        (dtr_enable || touch_data_enabled) && touch_queue.count > 0) {
+        touch_tx_event = touch_queue.events[touch_queue.head];
+        touch_queue.head = (touch_queue.head + 1) % TOUCH_QUEUE_SIZE;
+        touch_queue.count--;
+        touch_tx_in_flight = true;
+        touch_tx_start_tick = rt_tick_get();
+        ep_tx_busy_flag = true;
+        start_write = true;
+    }
+
+    rt_hw_interrupt_enable(level);
+
+    if (!start_write)
+        return;
+
+    ret = usbd_ep_start_write(runtime_in_ep(),
+                              (const uint8_t *)touch_tx_event.data,
+                              touch_tx_event.len);
+    if (ret != 0) {
+        level = rt_hw_interrupt_disable();
+
+        /* One queue slot is reserved while a transfer is in flight. */
+        if (touch_tx_in_flight) {
+            touch_queue.head = (touch_queue.head + TOUCH_QUEUE_SIZE - 1) %
+                               TOUCH_QUEUE_SIZE;
+            touch_queue.events[touch_queue.head] = touch_tx_event;
+            touch_queue.count++;
+            touch_tx_in_flight = false;
+        }
+        ep_tx_busy_flag = false;
+
+        rt_hw_interrupt_enable(level);
+    }
+}
+
 int touch_queue_init(void)
 {
+    rt_base_t level = rt_hw_interrupt_disable();
+
     memset(&touch_queue, 0, sizeof(touch_queue));
-    
-    // 创建互斥锁
-    touch_queue.mutex = rt_mutex_create("touch_q", RT_IPC_FLAG_PRIO);
-    if (touch_queue.mutex == RT_NULL) {
-        return -RT_ERROR;
-    }
-    
+    memset(&touch_tx_event, 0, sizeof(touch_tx_event));
+    touch_tx_in_flight = false;
+
+    rt_hw_interrupt_enable(level);
     return RT_EOK;
 }
 
-/* 发送完成回调 */
-void touch_send_complete_callback(void)
+/*
+ * Drop everything queued.  Called when a CDC session starts so the host only
+ * ever sees reports produced after it opened the port.
+ */
+void touch_queue_reset(void)
 {
     rt_base_t level = rt_hw_interrupt_disable();
-    
-    // 标记发送完成
-    ep_tx_busy_flag = false;
-    
-    // 从队列中移除已发送的数据
-    if (touch_queue.count > 0) {
-        if (rt_mutex_take(touch_queue.mutex, RT_WAITING_FOREVER) == RT_EOK) {
-            touch_queue.head = (touch_queue.head + 1) % TOUCH_QUEUE_SIZE;
-            touch_queue.count--;
-            rt_mutex_release(touch_queue.mutex);
-        }
-    }
-    
+
+    touch_queue.head = 0;
+    touch_queue.tail = 0;
+    touch_queue.count = 0;
+
     rt_hw_interrupt_enable(level);
 }
 
-/* 格式化触摸数据 */
-static int format_touch_data(char *buf, int buf_size, int8_t id, int16_t x, int16_t y, bool is_down)
+/* Called from the USB IN-complete interrupt.  It must not take a mutex: the
+ * previous implementation did exactly that inside a critical section, which
+ * is illegal in interrupt context and stalled the report path. */
+void touch_send_complete_callback(void)
 {
-    return snprintf(buf, buf_size,
-                   "Touch[%s],%d,%d,%d\n",
-                   is_down ? "D" : "U", id, x, y);
+    rt_base_t level = rt_hw_interrupt_disable();
+
+    /* Ignore completions belonging to other CDC traffic. */
+    if (touch_tx_in_flight)
+        touch_tx_in_flight = false;
+
+    rt_hw_interrupt_enable(level);
 }
 
-/* 发送触摸数据 */
 void send_touch_data(int8_t id, int16_t x, int16_t y, bool is_down)
 {
+    touch_event_t event = { 0 };
     rt_base_t level;
     int len;
-    
-    if (!touch_queue.mutex) {
+
+    /*
+     * Always queue, never test dtr_enable here.  dtr_enable is cleared by the
+     * USB SUSPEND/DISCONNECT handlers, so gating on it silently threw away
+     * every report after the first bus suspend and touch never came back on
+     * the USB wire even though the panel kept producing events.  The V1.62
+     * reference build only checks dtr at transmit time (touch_try_send) and
+     * that is what is restored here: reports wait in the ring and resume as
+     * soon as the host re-opens the port.
+     */
+    len = format_touch_data(event.data, sizeof(event.data), id, x, y,
+                            is_down);
+    if (len <= 0 || len >= (int)sizeof(event.data))
+        return;
+
+    event.len = (uint16_t)len;
+    event.id = id;
+    event.is_down = is_down;
+    event.timestamp = rt_tick_get();
+
+    level = rt_hw_interrupt_disable();
+
+    if (touch_queue_coalesce_move(&event)) {
+        rt_hw_interrupt_enable(level);
+        touch_try_send();
         return;
     }
-    
-    // 获取互斥锁
-    if (rt_mutex_take(touch_queue.mutex, RT_WAITING_FOREVER) != RT_EOK) {
-        return;
+
+    /* Keep one slot free so a failed in-flight transfer can be restored.
+     * Same eviction rule as the V1.62 14.5" build: drop the oldest entry and
+     * stay FIFO, so a queued DOWN always keeps its UP behind it. */
+    if (touch_queue.count >=
+        (touch_tx_in_flight ? TOUCH_QUEUE_SIZE - 1 : TOUCH_QUEUE_SIZE)) {
+        touch_queue.head = (touch_queue.head + 1) % TOUCH_QUEUE_SIZE;
+        touch_queue.count--;
     }
-    
-    // 格式化数据包
-    len = format_touch_data(touch_queue.events[touch_queue.tail].data, 
-                           TOUCH_PACKET_SIZE, id, x, y, is_down);
-    if (len <= 0) {
-        rt_mutex_release(touch_queue.mutex);
-        return;
-    }
-    
-    // 保存事件信息
-    touch_queue.events[touch_queue.tail].len = len;
-    touch_queue.events[touch_queue.tail].id = id;
-    touch_queue.events[touch_queue.tail].is_down = is_down;
-    touch_queue.events[touch_queue.tail].timestamp = rt_tick_get();
-    
-    // 队列已满时丢弃最旧数据
-    if (touch_queue.count >= TOUCH_QUEUE_SIZE) {
-        uint8_t discard_idx = touch_queue.head;
-        int8_t discard_id = touch_queue.events[discard_idx].id;
-        bool discard_is_down = touch_queue.events[discard_idx].is_down;
-        
-        // 如果丢弃的是按下事件，尝试找到对应的抬起事件一起丢弃
-        if (discard_is_down) {
-            for (uint8_t i = 1; i < touch_queue.count; i++) {
-                uint8_t idx = (touch_queue.head + i) % TOUCH_QUEUE_SIZE;
-                if (touch_queue.events[idx].id == discard_id && 
-                    !touch_queue.events[idx].is_down) {
-                    // 丢弃这对按下-抬起事件
-                    touch_queue.head = (idx + 1) % TOUCH_QUEUE_SIZE;
-                    touch_queue.count -= (i + 1);
-                    break;
-                }
-            }
-        } else {
-            // 直接丢弃抬起事件
-            touch_queue.head = (touch_queue.head + 1) % TOUCH_QUEUE_SIZE;
-            touch_queue.count--;
-        }
-    }
-    
-    // 存入队列
+
+    touch_queue.events[touch_queue.tail] = event;
     touch_queue.tail = (touch_queue.tail + 1) % TOUCH_QUEUE_SIZE;
     touch_queue.count++;
-    
-    // 释放互斥锁
-    rt_mutex_release(touch_queue.mutex);
-    
-    // 尝试立即发送
-    level = rt_hw_interrupt_disable();
-    
-    /* 只有在端点空闲且DTR有效时发送 */
-    if (!ep_tx_busy_flag && dtr_enable && touch_queue.count > 0) {
-        ep_tx_busy_flag = true;
-        rt_hw_interrupt_enable(level);
-        
-        // 获取要发送的数据
-        if (rt_mutex_take(touch_queue.mutex, RT_WAITING_FOREVER) != RT_EOK) {
-            level = rt_hw_interrupt_disable();
-            ep_tx_busy_flag = false;
-            rt_hw_interrupt_enable(level);
-            return;
-        }
-        
-        char *buf = touch_queue.events[touch_queue.head].data;
-        len = touch_queue.events[touch_queue.head].len;
-        
-        rt_mutex_release(touch_queue.mutex);
-        
-        int ret = usbd_ep_start_write(runtime_in_ep(), (uint8_t*)buf, len);
-        if (ret != RT_EOK) {
-            level = rt_hw_interrupt_disable();
-            ep_tx_busy_flag = false;
-            rt_hw_interrupt_enable(level);
-        }
-        // 发送成功时，等待发送完成中断处理
-    } else {
-        rt_hw_interrupt_enable(level);
-    }
+
+    rt_hw_interrupt_enable(level);
+    touch_try_send();
 }
 
-/* 批量发送函数 */
+/* Called from usbd_cdc_acm_bulk_in() after every completed IN transfer. */
 void touch_bulk(void)
-{ 
-    rt_base_t level = rt_hw_interrupt_disable();
-    
-    // 先标记端点空闲
-    ep_tx_busy_flag = false;
-    
-    /* 队列中有数据且DTR有效时继续发送 */
-    if (touch_queue.count > 0 && dtr_enable) {
-        // 获取互斥锁
-        if (rt_mutex_take(touch_queue.mutex, RT_WAITING_FOREVER) != RT_EOK) {
-            rt_hw_interrupt_enable(level);
-            return;
-        }
-        
-        char *buf = touch_queue.events[touch_queue.head].data;
-        uint16_t len = touch_queue.events[touch_queue.head].len;
-        
-        // 发送前检查，确保不中断正在进行的触摸序列
-        int8_t current_id = touch_queue.events[touch_queue.head].id;
-        bool current_is_down = touch_queue.events[touch_queue.head].is_down;
-        
-        // 如果当前是按下事件，确保能发送完整的序列
-        if (current_is_down) {
-            // 检查队列中是否有对应的抬起事件
-            bool has_up_event = false;
-            for (uint8_t i = 1; i < touch_queue.count; i++) {
-                uint8_t idx = (touch_queue.head + i) % TOUCH_QUEUE_SIZE;
-                if (touch_queue.events[idx].id == current_id && 
-                    !touch_queue.events[idx].is_down) {
-                    has_up_event = true;
-                    break;
-                }
-            }
-            
-            // 如果没有对应的抬起事件，暂时不发送（等待抬起事件）
-            if (!has_up_event && touch_queue.count > 1) {
-                // 优先发送完整的序列
-                for (uint8_t i = 1; i < touch_queue.count; i++) {
-                    uint8_t idx = (touch_queue.head + i) % TOUCH_QUEUE_SIZE;
-                    if (touch_queue.events[idx].is_down) {
-                        // 找到另一个完整的按下-抬起序列
-                        bool has_corresponding_up = false;
-                        for (uint8_t j = i + 1; j < touch_queue.count; j++) {
-                            uint8_t jdx = (touch_queue.head + j) % TOUCH_QUEUE_SIZE;
-                            if (touch_queue.events[jdx].id == touch_queue.events[idx].id && 
-                                !touch_queue.events[jdx].is_down) {
-                                has_corresponding_up = true;
-                                break;
-                            }
-                        }
-                        
-                        if (has_corresponding_up) {
-                            // 发送这个完整的序列
-                            buf = touch_queue.events[idx].data;
-                            len = touch_queue.events[idx].len;
-                            // 更新head，这样下次发送完整序列
-                            touch_queue.head = idx;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        
-        rt_mutex_release(touch_queue.mutex);
-        
-        ep_tx_busy_flag = true;
-        rt_hw_interrupt_enable(level);
-        
-        int ret = usbd_ep_start_write(runtime_in_ep(), (uint8_t*)buf, len);
-        if (ret != RT_EOK) {
-            level = rt_hw_interrupt_disable();
-            ep_tx_busy_flag = false;
-            rt_hw_interrupt_enable(level);
-        }
-    } else {
-        rt_hw_interrupt_enable(level);
-    }
+{
+    touch_try_send();
 }
 
 /* 初始化函数 */
 int touch_system_init(void)
 {
     int ret = touch_queue_init();
+
     if (ret != RT_EOK) {
         pr_err("Touch queue init failed\n");
         return ret;
     }
-    
+
     pr_info("Touch system initialized\n");
     return RT_EOK;
 }
@@ -285,6 +286,10 @@ void send_touch_data(int8_t id, int16_t x, int16_t y, bool is_down)
 }
 
 void touch_bulk(void)
+{
+}
+
+void touch_queue_reset(void)
 {
 }
 

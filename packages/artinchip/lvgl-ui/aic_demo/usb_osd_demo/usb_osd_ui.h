@@ -80,6 +80,10 @@ enum screen_lock_mode {
 #ifdef LV_USB_OSD_LOGO_TYPE_IMAGE
 #define USB_OSD_UI_LOGO_IMAGE "logo/"LV_USB_OSD_LOGO_IMAGE
 #define USB_OSD_UI_LOGO_ROTATE_IMAGE "logo_rotate/"LV_USB_OSD_LOGO_IMAGE
+/* rodata is an OTA A/B partition.  Keep the mutable /data copy as a runtime
+ * fallback so old/full-flash images remain compatible. */
+#define USB_OSD_OTA_LOGO_IMAGE \
+    "L:/rodata/lvgl_data/logo/"LV_USB_OSD_LOGO_IMAGE
 #endif
 
 #ifdef LV_USB_OSD_LOGO_TYPE_VIDEO

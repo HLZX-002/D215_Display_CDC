@@ -454,12 +454,18 @@ if LPKG_USING_CHERRYUSB
                     config HID_TOUCH_NAME
                         string
                         default AIC_TOUCH_PANEL_NAME
+                    # AIC_TOUCH_REPORT_*_COORDINATE depends on AIC_USING_CTP and is
+                    # undefined on panels without a capacitive touch controller.
+                    # Fall back to the logical screen size so the HID template
+                    # still compiles (and reports a valid range) on such panels.
                     config TOUCH_X_PHYSICAL_MAXNUM
                         int
-                        default AIC_TOUCH_REPORT_X_COORDINATE
+                        default AIC_TOUCH_REPORT_X_COORDINATE if AIC_USING_CTP
+                        default AIC_SCREEN_LOGICAL_WIDTH
                     config TOUCH_Y_PHYSICAL_MAXNUM
                         int
-                        default AIC_TOUCH_REPORT_Y_COORDINATE
+                        default AIC_TOUCH_REPORT_Y_COORDINATE if AIC_USING_CTP
+                        default AIC_SCREEN_LOGICAL_HEIGHT
                     config HID_TOUCH_X_FLIP
                         depends on !AIC_SCREEN_UNIFIED_ORIENTATION
                         bool "HID_TOUCH_X_FLIP"

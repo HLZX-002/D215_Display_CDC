@@ -73,8 +73,8 @@ if GetDepend(['LPKG_CHERRYUSB_DEVICE']) and GetDepend(['AIC_USB_DEVICE_DRV']):
     if GetDepend(['LPKG_CHERRYUSB_DEVICE_AICUPG_FOR_HID']):
         src += Glob('demo/aicupg_for_hid.c')
     if GetDepend(['LPKG_CHERRYUSB_DEVICE_CDC_TEMPLATE']):
-        # Keep the V1.64 static-PNG owner separate from the VIDEO player.  The
-        # two products share USB protocols but not framebuffer ownership.
+        # Keep the static-PNG owner separate from the VIDEO player.  The two
+        # products share USB protocols but not framebuffer ownership.
         if GetDepend(['LV_USB_OSD_LOGO_TYPE_IMAGE']):
             src += Glob('demo/cdc_acm_template_static_logo.c')
         else:

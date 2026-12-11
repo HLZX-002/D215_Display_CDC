@@ -14,10 +14,12 @@
 #include "touch_common.h"
 #include "c145hax01.h"
 #include "aic_log.h"
-
 #define DBG_TAG "c145hax01"
 #define DBG_LVL DBG_INFO
 #include <rtdbg.h>
+
+/* Debug: FocalTech register being probed on the 14.5-inch panel. */
+#define C145HAX01_REG_A6        0xA6
 
 static struct rt_i2c_client c145hax01_client;
 
@@ -38,7 +40,6 @@ static rt_size_t c145hax01_read_regs(struct rt_i2c_client *dev, rt_uint8_t *reg,
     msgs[1].buf = data;
     msgs[1].len = len;
 
-    /* Retry the complete register write + data read transaction. */
     for (retry = 0; retry < C145HAX01_I2C_RETRY_NUMBER; retry++) {
         ret = rt_i2c_transfer(dev->bus, msgs, 2);
         if (ret == 2)
@@ -67,6 +68,21 @@ static rt_size_t c145hax01_read_report(rt_uint8_t *data,
     return ret;
 }
 
+/* Debug helper: read one byte from register 0xA6. */
+static rt_size_t c145hax01_read_reg_a6(rt_uint8_t *value)
+{
+    rt_uint8_t reg = C145HAX01_REG_A6;
+    rt_uint8_t data = 0xFF;
+    rt_size_t ret;
+
+    if (value == RT_NULL)
+        return 0;
+
+    ret = c145hax01_read_regs(&c145hax01_client, &reg, &data, 1);
+    *value = data;
+    return ret;
+}
+
 static int16_t pre_x[C145HAX01_MAX_TOUCH] = { -1, -1, -1, -1, -1 };
 static int16_t pre_y[C145HAX01_MAX_TOUCH] = { -1, -1, -1, -1, -1 };
 static rt_uint8_t s_tp_dowm[C145HAX01_MAX_TOUCH] = {0};
@@ -74,9 +90,17 @@ static struct rt_touch_data *g_read_data = RT_NULL;
 
 static void c145hax01_touch_up(void *buf, int8_t id)
 {
+    /* read_point() calls this both for the firmware's explicit UP event and
+     * for the "was active, now gone from active_mask" cleanup.  One release
+     * can therefore hit this function several times.  Capture the real
+     * DOWN->UP transition before clearing the flag and only send a CDC
+     * Touch[U] on that transition - duplicate/unpaired UP packets make the
+     * host tool crash.  c123hax022 already does this and has no such issue. */
+    bool was_down = (s_tp_dowm[id] == 1);
+
     g_read_data = (struct rt_touch_data *)buf;
 
-    if (s_tp_dowm[id] == 1) {
+    if (was_down) {
         s_tp_dowm[id] = 0;
         g_read_data[id].event = RT_TOUCH_EVENT_UP;
     } else {
@@ -94,20 +118,30 @@ static void c145hax01_touch_up(void *buf, int8_t id)
 
     pre_x[id] = -1; /* last point is none */
     pre_y[id] = -1;
-    /* 非投屏模式且启用 CDC 触摸数据时发送 UP 事件 */
-    if (!s_in_display_mode && touch_data_enabled) {
+
+    /*
+     * Only a real DOWN->UP transition becomes a Touch[U] report.
+     *
+     * The panel emits a stray UP record (event 1) right after the CDC session
+     * starts and the mode flips, for an id that was never pressed.  The old
+     * fallback reported it as "Touch[U],id,0,0", which is an unpaired release
+     * straight into the host's very first read: combined with the brightness
+     * response sent at the same moment, the tool crashed the instant it
+     * opened the port (captured: "Brightness Set SuccessTouch[U],0,0,0\n").
+     *
+     * A contact that was never down cannot be released, so report nothing at
+     * all.  The raw rt_touch_data above is still filled on every call, so the
+     * display-mode HID reader is unaffected.
+     */
+    if (!s_in_display_mode && touch_data_enabled && was_down &&
+        last_x >= 0 && last_y >= 0) {
         const int16_t max_X = C145HAX01_TOUCH_X_RANGE;
         const int16_t max_Y = C145HAX01_TOUCH_Y_RANGE;
-        if (last_x >= 0 && last_y >= 0) {
-            int16_t scaled_x = (int16_t)(((int32_t)last_x * 4096) / (int32_t)max_X);
-            int16_t scaled_y = (int16_t)(((int32_t)last_y * 4096) / (int32_t)max_Y);
-            LOG_I("cst3556_touch_up -> send UP scaled (%d,%d)", scaled_x, scaled_y);
-            send_touch_data(id, scaled_x, scaled_y, false);
-        } else {
-            LOG_D("cst3556_touch_up -> send UP (0,0) because last coords invalid");
-            send_touch_data(id, 0, 0, false);
-        }
-    } 
+        int16_t scaled_x = (int16_t)(((int32_t)last_x * 4096) / (int32_t)max_X);
+        int16_t scaled_y = (int16_t)(((int32_t)last_y * 4096) / (int32_t)max_Y);
+
+        send_touch_data(id, scaled_x, scaled_y, false);
+    }
 }
 
 static void c145hax01_touch_down(void *buf, int8_t id, int16_t x, int16_t y)
@@ -125,18 +159,22 @@ static void c145hax01_touch_down(void *buf, int8_t id, int16_t x, int16_t y)
     g_read_data[id].x_coordinate = x;
     g_read_data[id].y_coordinate = y;
     g_read_data[id].track_id = id;
-    /* Save raw panel coordinates for a correctly scaled UP event. */
+
+    /* 保存最后坐标 */
     if (id >= 0 && id < C145HAX01_MAX_TOUCH) {
         pre_x[id] = x;
         pre_y[id] = y;
     }
+
+    pre_x[id] = x; /* save last point */
+    pre_y[id] = y;
+
     /* 发送 DOWN（scaled）到 CDC */
     if (!s_in_display_mode && touch_data_enabled) {
-        const int16_t max_X = C145HAX01_TOUCH_X_RANGE;
-        const int16_t max_Y = C145HAX01_TOUCH_Y_RANGE;
+        const int16_t max_X = AIC_TOUCH_X_COORDINATE_RANGE;
+        const int16_t max_Y = AIC_TOUCH_Y_COORDINATE_RANGE;
         int16_t scaled_x = (int16_t)(((int32_t)x * 4096) / (int32_t)max_X);
         int16_t scaled_y = (int16_t)(((int32_t)y * 4096) / (int32_t)max_Y);
-        LOG_I("cst3556_touch_down -> send DOWN scaled (%d,%d)", scaled_x, scaled_y);
         send_touch_data(id, scaled_x, scaled_y, true);
     }
 }
@@ -157,7 +195,6 @@ static rt_size_t c145hax01_read_point(struct rt_touch_device *touch, void *buf,
     rt_uint8_t down_count = 0;
     rt_uint8_t active_mask = 0;
     rt_uint8_t previous_mask = 0;
-    rt_uint8_t log_id = 0xff;
     rt_uint16_t raw_x = 0;
     rt_uint16_t raw_y = 0;
 
@@ -185,6 +222,14 @@ static rt_size_t c145hax01_read_point(struct rt_touch_device *touch, void *buf,
                   failed_reg, (unsigned int)failed_len,
                   (unsigned int)xfer_count,
                   (unsigned int)fail_count);
+
+            /* Debug: probe A6 when the report read fails. */
+            {
+                rt_uint8_t a6 = 0xFF;
+                rt_size_t a6_ret = c145hax01_read_reg_a6(&a6);
+                LOG_I("C145 reg A6 after report failure: ret=%u val=0x%02x",
+                      (unsigned int)a6_ret, (unsigned int)a6);
+            }
             last_log_tick = now;
         }
         read_num = 0;
@@ -209,7 +254,6 @@ static rt_size_t c145hax01_read_point(struct rt_touch_device *touch, void *buf,
                              read_index * C145HAX01_POINT_INFO_LEN;
 
         read_id = (read_buf[off_set + 2] >> 4) & 0x0f;
-        /* Unused FIFO records use ID 0xF. */
         if (read_id >= 0x0a)
             break;
         if (read_id >= C145HAX01_MAX_TOUCH) {
@@ -222,10 +266,9 @@ static rt_size_t c145hax01_read_point(struct rt_touch_device *touch, void *buf,
                 read_buf[off_set + 1];
         raw_y = ((read_buf[off_set + 2] & 0x0f) << 8) |
                 read_buf[off_set + 3];
-        log_id = read_id;
 
         if (event_flag == 1) {
-            /* Explicit firmware UP event. */
+            /* Explicit firmware UP event. TD_STATUS may already be zero. */
             c145hax01_touch_up(buf, read_id);
             continue;
         }
@@ -234,34 +277,25 @@ static rt_size_t c145hax01_read_point(struct rt_touch_device *touch, void *buf,
         if ((event_flag != 0) && (event_flag != 2))
             continue;
 
-        /* Ignore stale point slots beyond the active count. */
+        /* Ignore stale point slots beyond the active count in TD_STATUS. */
         if (down_count >= touch_num)
             continue;
         down_count++;
-
-        /* The 2560x720 module reports raw X on the 720 axis. */
         input_y = raw_x;
         input_x = raw_y;
 
-        if (!aic_touch_transform(&input_x, &input_y))
+        aic_touch_flip(&input_x, &input_y);
+        aic_touch_rotate(&input_x, &input_y);
+        aic_touch_scale(&input_x, &input_y);
+        if (!aic_touch_crop(&input_x, &input_y))
             continue;
 
         active_mask |= (1U << read_id);
         c145hax01_touch_down(buf, read_id, input_x, input_y);
     }
-
-    /* Release contacts absent from this frame, even if firmware UP was lost. */
     for (read_index = 0; read_index < C145HAX01_MAX_TOUCH; read_index++) {
         if (s_tp_dowm[read_index] && !(active_mask & (1U << read_index)))
             c145hax01_touch_up(buf, read_index);
-    }
-
-    if (previous_mask != active_mask) {
-        LOG_I("TP state: status=%u event=%u id=%u raw=(%u,%u) active=0x%02x",
-              (unsigned int)touch_num, (unsigned int)event_flag,
-              (unsigned int)log_id,
-              (unsigned int)raw_x, (unsigned int)raw_y,
-              (unsigned int)active_mask);
     }
 
     if ((previous_mask == 0) && (active_mask == 0))
@@ -314,8 +348,8 @@ struct rt_touch_info c145hax01_info =
     RT_TOUCH_TYPE_CAPACITANCE,
     RT_TOUCH_VENDOR_UNKNOWN,
     5,
-    (rt_int32_t)C145HAX01_TOUCH_X_RANGE,
-    (rt_int32_t)C145HAX01_TOUCH_Y_RANGE,
+    (rt_int32_t)AIC_TOUCH_X_COORDINATE_RANGE,
+    (rt_int32_t)AIC_TOUCH_Y_COORDINATE_RANGE,
 };
 
 int c145hax01_hw_init(const char *name, struct rt_touch_config *cfg)
@@ -353,6 +387,15 @@ int c145hax01_hw_init(const char *name, struct rt_touch_config *cfg)
     }
 
     LOG_I("touch device c145hax01 init success");
+
+    /* Debug: read A6 once after init so the value is visible on the console. */
+    {
+        rt_uint8_t a6 = 0xFF;
+        rt_size_t a6_ret = c145hax01_read_reg_a6(&a6);
+        LOG_I("C145 reg A6 at init: ret=%u val=0x%02x",
+              (unsigned int)a6_ret, (unsigned int)a6);
+    }
+
     return RT_EOK;
 
 }
@@ -366,7 +409,7 @@ static int c145hax01_gpio_cfg()
     pin = drv_pin_get(AIC_TOUCH_PANEL_RST_PIN);
     g = GPIO_GROUP(pin);
     p = GPIO_GROUP_PIN(pin);
-    hal_gpio_direction_input(g, p);
+    hal_gpio_direction_output(g, p);
 
     // INT
     pin = drv_pin_get(AIC_TOUCH_PANEL_INT_PIN);
@@ -374,7 +417,6 @@ static int c145hax01_gpio_cfg()
     p = GPIO_GROUP_PIN(pin);
     hal_gpio_direction_input(g, p);
     hal_gpio_set_irq_mode(g, p, 0);
-
     return 0;
 }
 
@@ -389,11 +431,10 @@ static int rt_hw_c145hax01_port(void)
     rst_pin = drv_pin_get(AIC_TOUCH_PANEL_RST_PIN);
     cfg.dev_name = AIC_TOUCH_PANEL_I2C_CHAN;
     cfg.irq_pin.pin = drv_pin_get(AIC_TOUCH_PANEL_INT_PIN);
-    /* C145HAX01 INT is active-low. */
     cfg.irq_pin.mode = PIN_MODE_INPUT_PULLUP;
     cfg.user_data = &rst_pin;
 
-    ret = c145hax01_hw_init(C145HAX01_DEVICE_NAME, &cfg);
+    ret = c145hax01_hw_init(AIC_TOUCH_PANEL_NAME, &cfg);
     if (ret != RT_EOK) {
         LOG_E("touch port init failed: %d", ret);
         return ret;
@@ -403,3 +444,18 @@ static int rt_hw_c145hax01_port(void)
 }
 
 INIT_DEVICE_EXPORT(rt_hw_c145hax01_port);
+
+/* Debug command: run `c145_a6` on the console to read register 0xA6. */
+static void c145_dump_a6(int argc, char **argv)
+{
+    rt_uint8_t a6 = 0xFF;
+    rt_size_t ret;
+
+    (void)argc;
+    (void)argv;
+
+    ret = c145hax01_read_reg_a6(&a6);
+    rt_kprintf("C145 reg A6(0xA6): ret=%u val=0x%02x\n",
+               (unsigned int)ret, (unsigned int)a6);
+}
+MSH_CMD_EXPORT_ALIAS(c145_dump_a6, c145_a6, read C145 touch reg 0xA6);

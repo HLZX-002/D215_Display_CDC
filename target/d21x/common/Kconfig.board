@@ -120,8 +120,8 @@ config AIC_USING_PWM2
     bool
     default y if AIC_SCREEN_VMAXC16_9_16 || AIC_SCREEN_VMAX17_11_88 || \
                    AIC_SCREEN_VMAXA52_5_2 || AIC_SCREEN_VMAXC50_6 || \
-                   AIC_SCREEN_VMAXC56_7 || AIC_SCREEN_VMAXC32_10_95 || AIC_SCREEN_VMAXA27_7 || \
-                   AIC_SCREEN_VMAXC55_5_99 || AIC_SCREEN_VMAXC57_7
+                   AIC_SCREEN_VMAXC56_7 || AIC_SCREEN_VMAXC32_10_95 || AIC_SCREEN_VMAXC13_8_8 || \
+                   AIC_SCREEN_VMAXA27_7 || AIC_SCREEN_VMAXC55_5_99 || AIC_SCREEN_VMAXC57_7
     default n
     select AIC_PWM_DRV
 
@@ -130,8 +130,7 @@ config AIC_USING_PWM3
     default y if AIC_SCREEN_VMAXC59_14_5 || AIC_SCREEN_VMAXC54_12_6 || AIC_SCREEN_VMAXC15_10_11 || \
                    AIC_SCREEN_VMAXC30_6_67 || AIC_SCREEN_VMAXC40_12_6 || \
                    AIC_SCREEN_VMAXC49_15_6 || AIC_SCREEN_VMAXA67_11_6 || \
-                   AIC_SCREEN_VMAXA51_12_3 || AIC_SCREEN_VMAXC63_12_6 || \
-                   AIC_SCREEN_VMAXA44_19 
+                   AIC_SCREEN_VMAXA51_12_3 || AIC_SCREEN_VMAXA51_12_3_Z123011
     default n
     select AIC_PWM_DRV
 

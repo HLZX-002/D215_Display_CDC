@@ -54,7 +54,7 @@
 
 int rt_hw_cst3556_init(const char *name, struct rt_touch_config *cfg);
 extern volatile bool s_in_display_mode;
-extern bool touch_data_enabled;
+extern volatile bool touch_data_enabled;
 extern void send_touch_data(int8_t id, int16_t x, int16_t y, bool is_down);
 
 #endif

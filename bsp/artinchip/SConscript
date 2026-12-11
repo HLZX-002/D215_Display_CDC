@@ -241,8 +241,19 @@ if GetDepend('AIC_DISP_MIPI_DSI'):
 if GetDepend('AIC_DISP_MIPI_DBI'):
     src += Glob('drv/display/panel/panel_dbi.c')
 
-if GetDepend('AIC_SIMPLE_PANEL'):
+# The migrated VMAXA51 LVDS screen is a complete self-contained panel driver;
+# exclude the shared panel_simple.c to avoid a duplicate aic_panel_lvds.
+if (GetDepend('AIC_SIMPLE_PANEL') and
+        not GetDepend('AIC_SCREEN_VMAXA51_12_3') and
+        not GetDepend('AIC_SCREEN_VMAXA51_12_3_Z123011')):
     src += Glob('drv/display/panel/panel_simple.c')
+
+if (GetDepend('AIC_SCREEN_VMAXA51_12_3') or
+        GetDepend('AIC_SCREEN_VMAXA51_12_3_Z123011')):
+    # Use a wildcard: the screen size appears as "12.3" in the file name and a
+    # literal pattern silently matches nothing when the file is renamed, which
+    # surfaces only as an "undefined reference to aic_panel_lvds" at link time.
+    src += Glob('drv/display/panel/vmax/panel_hl_1102d_vmax51_*.c')
 
 if GetDepend('AIC_DSI_SIMPLE_PANEL'):
     src += Glob('drv/display/panel/panel_dsi_simple.c')
@@ -267,7 +278,67 @@ if GetDepend('AIC_PANEL_DSI_ILI9881C_DC01'):
 if GetDepend('AIC_PANEL_DSI_HX8394'):
     src += Glob('drv/display/panel/panel_dsi_hx8394.c')
 
-if GetDepend('AIC_PANEL_DSI_JD9365'):
+# A migrated VMAX screen is a complete panel driver and is selected directly.
+# Wildcards avoid the silent "Glob matched nothing" link failure when a file is
+# renamed to correct its screen-size text.
+if GetDepend('AIC_SCREEN_VMAXC32_10_95'):
+    src += Glob('drv/display/panel/vmax/panel_sy_l06_vmax32_*.c')
+
+if GetDepend('AIC_SCREEN_VMAXC59_14_5'):
+    src += Glob('drv/display/panel/vmax/panel_hl_1409_vmax59_*.c')
+
+# Remaining VMAX screens migrated to vmax/: one self-contained file per panel.
+# Use wildcards so a file rename cannot silently turn into a link failure.
+if GetDepend('AIC_SCREEN_VMAXC16_9_16'):
+    src += Glob('drv/display/panel/vmax/panel_sy_l06_vmax16_*.c')
+if GetDepend('AIC_SCREEN_VMAXC13_8_8'):
+    src += Glob('drv/display/panel/vmax/panel_sy_l06_vmax13_*.c')
+if GetDepend('AIC_SCREEN_VMAX17_11_88'):
+    src += Glob('drv/display/panel/vmax/panel_sy_l06_vmax17_*.c')
+if GetDepend('AIC_SCREEN_VMAXA52_5_2'):
+    src += Glob('drv/display/panel/vmax/panel_sy_l06_vmax52_*.c')
+if GetDepend('AIC_SCREEN_VMAXC50_6'):
+    src += Glob('drv/display/panel/vmax/panel_sy_l06_vmax50_*.c')
+if GetDepend('AIC_SCREEN_VMAXC56_7'):
+    src += Glob('drv/display/panel/vmax/panel_sy_l06_vmax56_*.c')
+if GetDepend('AIC_SCREEN_VMAXA27_7'):
+    src += Glob('drv/display/panel/vmax/panel_sy701_d2_vmax27_*.c')
+if GetDepend('AIC_SCREEN_VMAXC55_5_99'):
+    src += Glob('drv/display/panel/vmax/panel_sy701_d2_vmax55_*.c')
+if GetDepend('AIC_SCREEN_VMAXC57_7'):
+    src += Glob('drv/display/panel/vmax/panel_sy701_d2_vmax57_*.c')
+if GetDepend('AIC_SCREEN_VMAXC54_12_6'):
+    src += Glob('drv/display/panel/vmax/panel_hl_1409_vmax54_*.c')
+if GetDepend('AIC_SCREEN_VMAXC15_10_11'):
+    src += Glob('drv/display/panel/vmax/panel_hl_1102d_vmax15_*.c')
+if GetDepend('AIC_SCREEN_VMAXC30_6_67'):
+    src += Glob('drv/display/panel/vmax/panel_hl_6067_vmax30_*.c')
+if GetDepend('AIC_SCREEN_VMAXC40_12_6'):
+    src += Glob('drv/display/panel/vmax/panel_hl_6011_vmax40_*.c')
+if GetDepend('AIC_SCREEN_VMAXC49_15_6'):
+    src += Glob('drv/display/panel/vmax/panel_hl_6011_vmax49_*.c')
+if GetDepend('AIC_SCREEN_VMAXA67_11_6'):
+    src += Glob('drv/display/panel/vmax/panel_hl_6011_vmax67_*.c')
+
+# Keep the legacy shared driver only for screens not migrated to vmax/ yet.
+if (GetDepend('AIC_PANEL_DSI_JD9365') and
+        not GetDepend('AIC_SCREEN_VMAXC32_10_95') and
+        not GetDepend('AIC_SCREEN_VMAXC59_14_5') and
+        not GetDepend('AIC_SCREEN_VMAXC54_12_6') and
+        not GetDepend('AIC_SCREEN_VMAXC16_9_16') and
+        not GetDepend('AIC_SCREEN_VMAXC13_8_8') and
+        not GetDepend('AIC_SCREEN_VMAX17_11_88') and
+        not GetDepend('AIC_SCREEN_VMAXA52_5_2') and
+        not GetDepend('AIC_SCREEN_VMAXC50_6') and
+        not GetDepend('AIC_SCREEN_VMAXC56_7') and
+        not GetDepend('AIC_SCREEN_VMAXA27_7') and
+        not GetDepend('AIC_SCREEN_VMAXC55_5_99') and
+        not GetDepend('AIC_SCREEN_VMAXC57_7') and
+        not GetDepend('AIC_SCREEN_VMAXC15_10_11') and
+        not GetDepend('AIC_SCREEN_VMAXC30_6_67') and
+        not GetDepend('AIC_SCREEN_VMAXC40_12_6') and
+        not GetDepend('AIC_SCREEN_VMAXC49_15_6') and
+        not GetDepend('AIC_SCREEN_VMAXA67_11_6')):
     src += Glob('drv/display/panel/panel_dsi_jd9365.c')
 
 if GetDepend('AIC_PANEL_DSI_JD9365_DC02'):

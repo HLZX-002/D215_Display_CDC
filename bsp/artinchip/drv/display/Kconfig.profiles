@@ -768,54 +768,6 @@ config AIC_SCREEN_PROFILE_PRESENT
 
 endif
 
-if AIC_SCREEN_VMAXA44_19
-
-config AIC_SCREEN_MODEL
-    string
-    default "44"
-
-config AIC_SCREEN_BASE_WIDTH
-    int
-    default 1920
-
-config AIC_SCREEN_BASE_HEIGHT
-    int
-    default 360
-
-config AIC_SCREEN_BASE_WIDTH_TEXT
-    string
-    default "1920"
-
-config AIC_SCREEN_BASE_HEIGHT_TEXT
-    string
-    default "0360"
-
-config AIC_SCREEN_TOUCH_WIDTH
-    int
-    default 2560
-
-config AIC_SCREEN_TOUCH_HEIGHT
-    int
-    default 720
-
-config AIC_SCREEN_TOUCH_TO_NATIVE_CW
-    int
-    default 0
-
-config AIC_SCREEN_TOUCH_FLIP_X
-    bool
-    default n
-
-config AIC_SCREEN_TOUCH_FLIP_Y
-    bool
-    default y
-
-config AIC_SCREEN_PROFILE_PRESENT
-    bool
-    default y
-
-endif
-
 if AIC_SCREEN_VMAXA51_12_3
 
 config AIC_SCREEN_MODEL
@@ -864,31 +816,31 @@ config AIC_SCREEN_PROFILE_PRESENT
 
 endif
 
-if AIC_SCREEN_VMAXC63_12_6
+if AIC_SCREEN_VMAXA51_12_3_Z123011
 
 config AIC_SCREEN_MODEL
     string
-    default "63"
+    default "51"
 
 config AIC_SCREEN_BASE_WIDTH
     int
-    default 2560
+    default 1920
 
 config AIC_SCREEN_BASE_HEIGHT
     int
-    default 666
+    default 720
 
 config AIC_SCREEN_BASE_WIDTH_TEXT
     string
-    default "2560"
+    default "1920"
 
 config AIC_SCREEN_BASE_HEIGHT_TEXT
     string
-    default "0666"
+    default "0720"
 
 config AIC_SCREEN_TOUCH_WIDTH
     int
-    default 2560
+    default 1920
 
 config AIC_SCREEN_TOUCH_HEIGHT
     int
@@ -904,7 +856,55 @@ config AIC_SCREEN_TOUCH_FLIP_X
 
 config AIC_SCREEN_TOUCH_FLIP_Y
     bool
+    default n
+
+config AIC_SCREEN_PROFILE_PRESENT
+    bool
     default y
+
+endif
+
+if AIC_SCREEN_VMAXC13_8_8
+
+config AIC_SCREEN_MODEL
+    string
+    default "13"
+
+config AIC_SCREEN_BASE_WIDTH
+    int
+    default 600
+
+config AIC_SCREEN_BASE_HEIGHT
+    int
+    default 1600
+
+config AIC_SCREEN_BASE_WIDTH_TEXT
+    string
+    default "0600"
+
+config AIC_SCREEN_BASE_HEIGHT_TEXT
+    string
+    default "1600"
+
+config AIC_SCREEN_TOUCH_WIDTH
+    int
+    default 600
+
+config AIC_SCREEN_TOUCH_HEIGHT
+    int
+    default 1600
+
+config AIC_SCREEN_TOUCH_TO_NATIVE_CW
+    int
+    default 0
+
+config AIC_SCREEN_TOUCH_FLIP_X
+    bool
+    default n
+
+config AIC_SCREEN_TOUCH_FLIP_Y
+    bool
+    default n
 
 config AIC_SCREEN_PROFILE_PRESENT
     bool

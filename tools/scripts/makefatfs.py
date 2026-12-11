@@ -12,6 +12,8 @@ import platform
 import argparse
 import subprocess
 import json
+import shutil
+import tempfile
 from collections import OrderedDict
 
 
@@ -174,6 +176,20 @@ def main(args):
         inputdir = inputdir_1st
     if os.path.exists(inputdir) is False:
         print('Info: inputdir {} is not exist.'.format(inputdir))
+
+    # Some products keep mutable LVGL data in a non-A/B data partition but
+    # need one immutable asset (for example the boot Logo) to follow an OTA.
+    # Build a temporary merged source tree instead of changing the original
+    # resource directories or replacing the complete data partition.
+    overlay_tmp = None
+    if args.overlay_file:
+        overlay_tmp = tempfile.mkdtemp(prefix='aic_fatfs_')
+        if os.path.isdir(inputdir):
+            shutil.copytree(inputdir, overlay_tmp, dirs_exist_ok=True)
+        overlay_dst = os.path.join(overlay_tmp, args.overlay_path)
+        os.makedirs(os.path.dirname(overlay_dst), exist_ok=True)
+        shutil.copy2(args.overlay_file, overlay_dst)
+        inputdir = overlay_tmp
     if args.auto:
         # No need to strip size in auto mode
         strip_siz = False
@@ -279,6 +295,9 @@ def main(args):
             truncate = '{}truncate.exe {} {}'.format(args.tooldir, args.outfile, minimal_siz)
             run_cmd(truncate)
 
+    if overlay_tmp:
+        shutil.rmtree(overlay_tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -302,5 +321,10 @@ if __name__ == "__main__":
                         help="volume label")
     parser.add_argument("-r", "--raw", action='store_true',
                         help="Don't strip FAT image, keep raw image")
+    parser.add_argument("--overlay-file", type=str,
+                        help="additional file copied into the FAT image")
+    parser.add_argument("--overlay-path", type=str,
+                        default="overlay.bin",
+                        help="path of --overlay-file inside the FAT image")
     args = parser.parse_args()
     main(args)

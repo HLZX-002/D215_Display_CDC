@@ -15,8 +15,13 @@
 /* lvds sync mode enable */
 #define AIC_LVDS_SYNC_MODE_EN   1
 
-/* lvds link swap enable, swap lvds link0 and link1 */
-#define AIC_LVDS_LINK_SWAP_EN   1
+/* lvds link swap enable, swap lvds link0 and link1.
+ * Bound to the selected screen in Kconfig.lvds; keep a safe fallback for
+ * builds that do not include rtconfig.h (e.g. PQ tool).
+ */
+#ifndef AIC_LVDS_LINK_SWAP_EN
+#define AIC_LVDS_LINK_SWAP_EN   0
+#endif
 
 /**
  * lvds channel output order

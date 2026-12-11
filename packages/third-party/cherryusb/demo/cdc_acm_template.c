@@ -415,10 +415,13 @@ extern void usb_display_enable(void);
 extern void usb_display_disable(void);
 extern uint32_t usb_display_recv_frame_count(void);
 extern void usbd_hid_touch_set_params(int params);
+extern void hid_touch_enable(void);
+extern void hid_touch_disable(void);
 extern void aic_panel_backlight_enable(void);
 extern void aic_panel_backlight_disable(void);
 extern void touch_send_complete_callback(void);
 extern void touch_bulk(void);
+extern void touch_queue_reset(void);
 extern void usb_osd_logo_play_loop(unsigned int epoch);
 extern void usb_osd_logo_play_once_current(unsigned int epoch);
 extern void usb_osd_logo_replay_once(unsigned int epoch);
@@ -690,6 +693,7 @@ static void usb_mode_set_runtime(enum usb_runtime_mode mode)
 {
     s_runtime_mode = mode;
     s_in_display_mode = (mode != USB_RUNTIME_CDC);
+    touch_data_enabled = (mode == USB_RUNTIME_CDC);
     if (mode != USB_RUNTIME_CDC) {
         s_cdc_output_restore_pending = false;
     }
@@ -824,7 +828,8 @@ static void usb_mode_reset_cdc_session_output(void)
     cdc_image_processor_set_enabled(true);
     cdc_image_processor_set_output_enabled(true);
     cdc_image_processor_ui_layer_enable();
-    usbd_hid_touch_set_params(0);
+    hid_touch_disable();
+    usbd_hid_touch_set_params(1);
     USB_LOG_INFO("USB mode: CDC session restarted\r\n");
 }
 
@@ -851,7 +856,8 @@ static void usb_mode_resume_cdc_output_if_current(void)
     cdc_image_processor_set_enabled(true);
     cdc_image_processor_set_output_enabled(true);
     cdc_image_processor_ui_layer_enable();
-    usbd_hid_touch_set_params(0);
+    hid_touch_disable();
+    usbd_hid_touch_set_params(1);
 }
 
 /*
@@ -1166,6 +1172,7 @@ static void usb_mode_enter_display(void)
 
     mpp_decoder_set_mjpeg_decode_enabled(1);
     usb_mode_display_enable_owned();
+    hid_touch_enable();
     usbd_hid_touch_set_params(1);
 
     if (s_waiting_first_output) {
@@ -1217,6 +1224,7 @@ static void usb_mode_commit_display_after_logo(void)
     /* Already active; retained as idempotent ownership assertions. */
     mpp_decoder_set_mjpeg_decode_enabled(1);
     usb_mode_display_enable_owned();
+    hid_touch_enable();
     usbd_hid_touch_set_params(1);
     USB_LOG_INFO("USB mode: logo -> live Display (no pipeline restart)\r\n");
 }
@@ -1243,6 +1251,7 @@ static void usb_mode_enter_cdc(void)
     mpp_decoder_set_mjpeg_decode_enabled(1);
     cdc_image_processor_ui_layer_enable();
     cdc_image_processor_set_output_enabled(true);
+    hid_touch_disable();
 
     level = rt_hw_interrupt_disable();
     s_cdc_stream_active = true;
@@ -1257,6 +1266,10 @@ static void usb_mode_enter_cdc(void)
     s_host_restart_armed = true;
     s_last_cdc_tick = rt_tick_get();
     rt_hw_interrupt_enable(level);
+
+    /* Keep polling the touch controller for CDC coordinate reports while
+     * suppressing HID reports on the composite touch endpoint (as V1.62). */
+    usbd_hid_touch_set_params(1);
 
     if (!s_waiting_first_output || s_logo_handoff_frame_ready) {
         usb_mode_apply_host_backlight();
@@ -1315,7 +1328,8 @@ static void usb_mode_restore_cdc_output_after_wake(void)
     cdc_image_processor_set_enabled(true);
     cdc_image_processor_set_output_enabled(true);
     cdc_image_processor_ui_layer_enable();
-    usbd_hid_touch_set_params(0);
+    hid_touch_disable();
+    usbd_hid_touch_set_params(1);
     /*
      * Stay dark while the idle latch is held: the panel may only come back on
      * the first frame which the host actually delivers in this session.
@@ -2730,19 +2744,44 @@ static bool is_control_packet(const uint8_t *buf, uint32_t len)
            is_ota_start_command(buf, len);
 }
 
+/*
+ * Control responses ("Brightness Set Success", SN, LOGO result, ...) and the
+ * touch reports injected by touch_bulk() share ONE CDC IN endpoint.
+ *
+ * The rule here is the one the working V1.62 reference build uses, plus one
+ * hardening: claiming the endpoint is atomic.
+ *   - Atomic claim: the USB IN-complete interrupt clears ep_tx_busy_flag and
+ *     lets the touch path grab the endpoint immediately, so a plain
+ *     check-then-set would let both paths call usbd_ep_start_write() together.
+ *   - Busy means DROP, not "park and retry later".  A response is never
+ *     queued behind a touch report, which is what guarantees the host never
+ *     receives a status string welded onto a Touch[...] line in a single
+ *     transfer.
+ */
 static bool cdc_send_to_host(const uint8_t *data, uint32_t len)
 {
+    rt_base_t level;
     int ret;
+    bool claimed = false;
 
-    if (!dtr_enable || ep_tx_busy_flag || !data || len == 0 || len > CDC_TX_BUF_SIZE) {
+    level = rt_hw_interrupt_disable();
+    if (dtr_enable && !ep_tx_busy_flag && data && len != 0 &&
+        len <= CDC_TX_BUF_SIZE) {
+        memcpy(write_buffer, data, len);
+        ep_tx_busy_flag = true;
+        claimed = true;
+    }
+    rt_hw_interrupt_enable(level);
+
+    if (!claimed) {
         return false;
     }
 
-    memcpy(write_buffer, data, len);
-    ep_tx_busy_flag = true;
     ret = usbd_ep_start_write(runtime_in_ep(), write_buffer, len);
     if (ret != 0) {
+        level = rt_hw_interrupt_disable();
         ep_tx_busy_flag = false;
+        rt_hw_interrupt_enable(level);
         USB_LOG_ERR("CDC write failed: %d\r\n", ret);
         return false;
     }
@@ -2750,6 +2789,24 @@ static bool cdc_send_to_host(const uint8_t *data, uint32_t len)
     return true;
 }
 
+/* Raw bytes, exactly as given: used for fixed-width payloads such as the SN
+ * response, which the host reads by length and must not be altered.
+ * Fire-and-forget: if the endpoint is busy with a touch report the response
+ * is dropped, exactly like the V1.62 reference build. */
+static void cdc_park_or_send(const char *data, size_t len)
+{
+    if (!data || len == 0 || len > CDC_TX_BUF_SIZE) {
+        return;
+    }
+
+    (void)cdc_send_to_host((const uint8_t *)data, (uint32_t)len);
+}
+
+/*
+ * Status responses carry no terminator, byte for byte like V1.62.  The host
+ * tool matches them by their leading text.  Keeping them out of the touch
+ * stream is the job of cdc_send_to_host() (busy -> drop), not of a newline.
+ */
 static void cdc_send_text_response(const char *text)
 {
     size_t len;
@@ -2759,11 +2816,11 @@ static void cdc_send_text_response(const char *text)
     }
 
     len = strlen(text);
-    if (len > CDC_TX_BUF_SIZE) {
-        len = CDC_TX_BUF_SIZE;
+    if (len == 0 || len >= CDC_TX_BUF_SIZE) {
+        return;
     }
 
-    cdc_send_to_host((const uint8_t *)text, (uint32_t)len);
+    cdc_park_or_send(text, len);
 }
 
 static void send_sn_to_host(void)
@@ -2779,7 +2836,10 @@ static void send_sn_to_host(void)
         len = CDC_TX_BUF_SIZE;
     }
 
-    cdc_send_to_host((const uint8_t *)sn, (uint32_t)len);
+    /* Fixed-width SN payload: send the bytes untouched (no terminator), but
+     * through the parking path so a busy endpoint does not drop it. */
+    sn[(len < sizeof(sn)) ? len : (sizeof(sn) - 1)] = '\0';
+    cdc_park_or_send(sn, len);
 }
 
 static void logo_save_close(bool success)
@@ -3097,7 +3157,7 @@ void usbd_cdc_acm_bulk_in(uint8_t ep, uint32_t nbytes)
         usbd_ep_start_write(runtime_in_ep(), NULL, 0);
     } else {
         ep_tx_busy_flag = false;
-        touch_send_complete_callback();    
+        touch_send_complete_callback();
         touch_bulk();
     }
 }
@@ -3273,7 +3333,15 @@ void usbd_cdc_acm_set_dtr(uint8_t intf, bool dtr)
     dtr_enable = dtr ? 1 : 0;
     ep_tx_busy_flag = false;
 
-    if (!dtr_enable) {
+    if (dtr_enable) {
+        /*
+         * A new CDC session: drop whatever the touch path queued while the
+         * port was closed.  Otherwise the host receives a burst of dozens of
+         * stale touch packets the moment it opens the port, which its parser
+         * cannot cope with.
+         */
+        touch_queue_reset();
+    } else {
         rt_base_t level = rt_hw_interrupt_disable();
         s_dtr_close_generation = s_cdc_activity_generation;
         s_dtr_close_power_generation = s_power_generation;

@@ -12,6 +12,13 @@
 #include <math.h>
 #include <aic_screen_orientation.h>
 
+/* Owned by the USB mode service (cdc_acm_template*.c).  true means the
+ * product is presenting a Display session, i.e. the host expects desktop
+ * touch.  The HID report gates below are bypassed in that state so the
+ * behaviour matches the display-only reference build (d215-master / SDK
+ * 1.2.2), which has no gating at all. */
+extern volatile bool s_in_display_mode;
+
 #ifdef AIC_SCREEN_UNIFIED_ORIENTATION
 /* Host commands are absolute native-panel angles. They never change the SN
  * or the local UI's product coordinate space. Snapshot once per input frame. */
@@ -688,6 +695,7 @@ struct hid_touch_t {
     // test_action_settings
     // instruct_action_settings
     uint16_t drop_hid_data;
+    uint8_t hid_report_enabled; /* 1: 允许通过 HID 发送; 0: 禁止发送 HID 报告（但保持本地触摸上报/打印） */
 
 } g_hid_touch;
 
@@ -1166,6 +1174,12 @@ static void hid_touch_send_data(void)
     uint8_t *report;
     int ret =0;
 
+    if (!hid_touch->hid_report_enabled && !s_in_display_mode) {
+        if (hid_touch->cur_point_num == 0)
+            hid_touch->base_time = aic_get_time_us();
+        return;
+    }
+    
     switch (hid_touch->mode) {
         case TOUCH_SCREEN:
             report = hid_touchscreen_data();
@@ -1538,9 +1552,10 @@ static void hid_touch_thread(void *parameter)
                         hid_touch->info.point_num);
 
     while(1) {
-        rt_sem_take(hid_touch->sem, RT_WAITING_FOREVER);
-
-        if (hid_touch->drop_hid_data) {
+        // rt_sem_take(hid_touch->sem, RT_WAITING_FOREVER);
+        if (hid_touch->drop_hid_data && !s_in_display_mode) {
+            rt_device_control(hid_touch->dev, RT_TOUCH_CTRL_ENABLE_INT, RT_NULL);
+            rt_thread_mdelay(10);
             continue;
         }
 
@@ -1584,7 +1599,7 @@ static void hid_touch_thread(void *parameter)
             #endif
 
         }
-
+        rt_thread_mdelay(10);
         rt_device_control(hid_touch->dev, RT_TOUCH_CTRL_ENABLE_INT, RT_NULL);
     }
 }
@@ -1593,7 +1608,7 @@ static rt_err_t rx_callback(rt_device_t dev, rt_size_t size)
 {
     struct hid_touch_t *hid_touch = get_hid_touch();
     rt_device_control(hid_touch->dev, RT_TOUCH_CTRL_DISABLE_INT, RT_NULL);
-    rt_sem_release(hid_touch->sem);
+    // rt_sem_release(hid_touch->sem);
     return 0;
 }
 
@@ -1605,7 +1620,7 @@ static int hid_touch_hw_init(char *dev_name)
 
     hid_touch->dev = rt_device_find(dev_name);
     if (hid_touch->dev == RT_NULL) {
-        USB_LOG_ERR("HID-TOUCH: can't find device:%s\n", (char *)hid_touch->dev);
+        USB_LOG_ERR("HID-TOUCH: can't find device:%s\n", dev_name);
         return -1;
     }
 
@@ -1719,9 +1734,12 @@ int usbd_hid_touch_init(void)
     hid_touch->hid_touch_rotate = AIC_HID_ROTATE_DEGREE;
     hid_touch->x_physical_maxnum = TOUCH_X_PHYSICAL_MAXNUM;
     hid_touch->y_physical_maxnum = TOUCH_Y_PHYSICAL_MAXNUM;
+    hid_touch->hid_report_enabled = 1;
 
 #if defined(AIC_USB_OSD_TOUCH_ENABLE)
-    hid_touch_hw_init(HID_TOUCH_NAME);
+    if (hid_touch_hw_init(HID_TOUCH_NAME) != 0)
+        USB_LOG_ERR("HID-TOUCH: %s init failed, desktop touch unavailable\n",
+                    HID_TOUCH_NAME);
 #else
     /*
      * V1.64: display-only product (CONFIG_AIC_USB_OSD_TOUCH_ENABLE=n).  The
@@ -1908,6 +1926,55 @@ void usbd_hid_touch_set_crop(int width, int height)
     crop_info.height = height;
     rt_device_control(hid_touch->dev, RT_TOUCH_CTRL_SET_DYNAMIC_CROP, &crop_info);
 }
+
+/*---- 禁用HID触摸上报（只禁止 HID 上报，不影响触摸设备/串口打印） ----*/
+void hid_touch_disable(void)
+{
+    struct hid_touch_t *hid_touch = get_hid_touch();
+
+    if (!hid_touch)
+        return;
+
+    /* 仅禁止把数据发到主机 */
+    hid_touch->hid_report_enabled = 0;
+
+    /* 可选：发送一次空报告（count=0）通知主机“无触点” —— 不改动本地 cur_point_num 状态 */
+    if (hid_touch->hid_state == HID_STATE_IDLE) {
+        uint8_t saved_cur_point = hid_touch->cur_point_num;
+
+        /* 临时把点数置 0 构建空报告，然后恢复本地状态 */
+        hid_touch->cur_point_num = 0;
+        uint8_t *report = NULL;
+        if (hid_touch->mode == TOUCH_SCREEN)
+            report = hid_touchscreen_data();
+        else
+            report = hid_touchpad_data();
+
+        if (report != NULL) {
+            hid_touch->hid_state = HID_STATE_BUSY;
+            (void)usbd_ep_start_write(hid_in_ep.ep_addr, report, hid_touch->int_ep_size);
+        }
+
+        hid_touch->cur_point_num = saved_cur_point;
+    }
+}
+
+/*---- 启用HID触摸上报 ----*/
+void hid_touch_enable(void)
+{
+    struct hid_touch_t *hid_touch = get_hid_touch();
+
+    if (!hid_touch)
+        return;
+
+    hid_touch->hid_report_enabled = 1;
+
+    /* 恢复状态为 IDLE，唤醒线程尽快上报 */
+    hid_touch->hid_state = HID_STATE_IDLE;
+    if (hid_touch->sem)
+        rt_sem_release(hid_touch->sem);
+}
+
 
 #if defined(KERNEL_RTTHREAD)
 #include <rtthread.h>

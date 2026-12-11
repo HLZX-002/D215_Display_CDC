@@ -490,7 +490,8 @@ static void usb_osd_static_logo_enable_ui_layer(lv_osd_manager_t *mgr)
  * not sufficient on all panels/LVGL cache states. */
 static bool usb_osd_static_logo_cache(void)
 {
-    static const char logo_path[] = LVGL_DIR USB_OSD_UI_LOGO_IMAGE;
+    static const char ota_logo_path[] = USB_OSD_OTA_LOGO_IMAGE;
+    static const char fallback_logo_path[] = LVGL_DIR USB_OSD_UI_LOGO_IMAGE;
     const lv_image_decoder_args_t args = {
         .no_cache = true,
         .premultiply = false,
@@ -502,8 +503,14 @@ static bool usb_osd_static_logo_cache(void)
     if (static_logo_pixels)
         return true;
 
-    if (lv_image_decoder_open(&decoder, logo_path, &args) != LV_RESULT_OK)
-        return false;
+    if (lv_image_decoder_open(&decoder, ota_logo_path, &args) != LV_RESULT_OK) {
+        if (lv_image_decoder_open(&decoder, fallback_logo_path, &args) !=
+            LV_RESULT_OK)
+            return false;
+        printf("[W/USB] OTA static logo unavailable, use data fallback.\n");
+    } else {
+        printf("[I/USB] OTA static logo loaded from rodata.\n");
+    }
 
     static_logo_pixels = lv_draw_buf_dup(decoder.decoded);
     lv_image_decoder_close(&decoder);

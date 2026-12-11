@@ -44,9 +44,14 @@ static struct rt_touch_data *g_read_data = RT_NULL;
 
 static void c123hax022_touch_up(void *buf, int8_t id)
 {
+    /* read_point() can report the same released id more than once; only the
+     * transition from down to up may produce a report, so DOWN/UP stay paired
+     * on the CDC channel. */
+    bool was_down = (g_tp_dowm[id] == 1);
+
     g_read_data = (struct rt_touch_data *)buf;
 
-    if (g_tp_dowm[id] == 1) {
+    if (was_down) {
         g_tp_dowm[id] = 0;
         g_read_data[id].event = RT_TOUCH_EVENT_UP;
     } else {
@@ -58,8 +63,27 @@ static void c123hax022_touch_up(void *buf, int8_t id)
     g_read_data[id].y_coordinate = g_pre_y[id];
     g_read_data[id].track_id = id;
 
+    /* Keep the last coordinates before clearing them so the CDC UP report
+     * can carry the release position. */
+    int16_t last_x = g_pre_x[id];
+    int16_t last_y = g_pre_y[id];
+
     g_pre_x[id] = -1; /* last point is none */
     g_pre_y[id] = -1;
+
+    /* CDC coordinate report path: only in CDC mode.  The raw rt_touch_data
+     * above is always filled, so the HID desktop-touch reader is unaffected. */
+    if (!s_in_display_mode && touch_data_enabled && was_down) {
+        if (last_x >= 0 && last_y >= 0) {
+            int16_t scaled_x = (int16_t)(((int32_t)last_x * 4096) /
+                                         AIC_TOUCH_X_COORDINATE_RANGE);
+            int16_t scaled_y = (int16_t)(((int32_t)last_y * 4096) /
+                                         AIC_TOUCH_Y_COORDINATE_RANGE);
+            send_touch_data(id, scaled_x, scaled_y, false);
+        } else {
+            send_touch_data(id, 0, 0, false);
+        }
+    }
 }
 
 static void c123hax022_touch_down(void *buf, int8_t id, int16_t x, int16_t y)
@@ -80,6 +104,16 @@ static void c123hax022_touch_down(void *buf, int8_t id, int16_t x, int16_t y)
 
     g_pre_x[id] = x; /* save last point */
     g_pre_y[id] = y;
+
+    /* CDC coordinate report path: only in CDC mode.  Scaled to the 4096
+     * logical space expected by the host CDC client (same as c145hax01). */
+    if (!s_in_display_mode && touch_data_enabled) {
+        int16_t scaled_x = (int16_t)(((int32_t)x * 4096) /
+                                     AIC_TOUCH_X_COORDINATE_RANGE);
+        int16_t scaled_y = (int16_t)(((int32_t)y * 4096) /
+                                     AIC_TOUCH_Y_COORDINATE_RANGE);
+        send_touch_data(id, scaled_x, scaled_y, true);
+    }
 }
 
 static rt_size_t c123hax022_read_point(struct rt_touch_device *touch, void *buf, rt_size_t read_num)

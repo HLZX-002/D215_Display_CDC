@@ -1384,6 +1384,29 @@ def mkimage_gen_mkfs_action(img_id):
         cmdstr += '--sector {} '.format(sector_siz)
         cmdstr += '--tooldir {} '.format(aic_script_dir)
         cmdstr += '--inputdir {} '.format(srcdir)
+
+        # The USB OSD static Logo must be upgraded together with firmware,
+        # while the mutable /data partition must remain untouched.  rodata is
+        # already protected by the OTA A/B flow, so add only the selected PNG
+        # to that image.  Dynamic-Logo builds deliberately keep their existing
+        # data-partition resources and behavior.
+        logo_type = get_config(prj_root_dir + '.config',
+                               'CONFIG_LV_USB_OSD_LOGO_TYPE_IMAGE')
+        if imgname == 'rodata.fatfs' and logo_type == 'y':
+            logo_name = get_config(prj_root_dir + '.config',
+                                   'CONFIG_LV_USB_OSD_LOGO_IMAGE')
+            if logo_name:
+                logo_name = logo_name.replace('"', '')
+                logo_src = ('packages/artinchip/lvgl-ui/aic_demo/'
+                            'usb_osd_demo/lvgl_src_nor/lvgl_data/logo/' +
+                            logo_name)
+                logo_src = os.path.join(prj_root_dir, logo_src)
+                if os.path.isfile(logo_src):
+                    cmdstr += '--overlay-file {} '.format(logo_src)
+                    cmdstr += ('--overlay-path lvgl_data/logo/{} '
+                               .format(logo_name))
+                else:
+                    print('Warning: static Logo not found: {}'.format(logo_src))
         cmdstr += '--outfile {}\n'.format(outimg)
         mkfscmd += cmdstr
     if get_config(prj_root_dir + '.config', littlefs_enable) == 'y':

@@ -15,7 +15,7 @@
   {"symbol":"AIC_SCREEN_VMAXC40_12_6", "model":"40", "width":1920, "height":515, "touch_width":1920, "touch_height":515, "touch_to_native_cw":0},
   {"symbol":"AIC_SCREEN_VMAXA67_11_6", "model":"67", "width":1366, "height":768, "touch_width":1366, "touch_height":768, "touch_to_native_cw":0},
   {"symbol":"AIC_SCREEN_VMAXC49_15_6", "model":"49", "width":1920, "height":1080, "touch_width":1920, "touch_height":1080, "touch_to_native_cw":0},
-  {"symbol":"AIC_SCREEN_VMAXA44_19", "model":"44", "width":1920, "height":360, "touch_width":2560, "touch_height":720, "touch_to_native_cw":0, "touch_flip_y":true},
   {"symbol":"AIC_SCREEN_VMAXA51_12_3", "model":"51", "width":1920, "height":720, "touch_width":1920, "touch_height":720, "touch_to_native_cw":0},
-  {"symbol":"AIC_SCREEN_VMAXC63_12_6", "model":"63", "width":2560, "height":666, "touch_width":2560, "touch_height":720, "touch_to_native_cw":0, "touch_flip_y":true}
+  {"symbol":"AIC_SCREEN_VMAXA51_12_3_Z123011", "model":"51", "width":1920, "height":720, "touch_width":1920, "touch_height":720, "touch_to_native_cw":0},
+  {"symbol":"AIC_SCREEN_VMAXC13_8_8", "model":"13", "width":600, "height":1600, "touch_width":600, "touch_height":1600, "touch_to_native_cw":0}
 ]

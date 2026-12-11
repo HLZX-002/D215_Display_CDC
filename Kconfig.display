@@ -76,6 +76,10 @@ choice
         bool "VMAXC32 10.95inch 1200x1920"
         depends on AIC_BOARD_SY_L06
 
+    config AIC_SCREEN_VMAXC13_8_8
+        bool "VMAXC13 8.8inch 600x1600"
+        depends on AIC_BOARD_SY_L06
+
     # ---------- SY701_D2 (MIPI) ----------
     config AIC_SCREEN_VMAXA27_7
         bool "VMAXA27 7inch 1024x600"
@@ -101,11 +105,25 @@ choice
         depends on AIC_BOARD_HL1409
         select AIC_USING_TOUCH
 
-    # ---------- HL1102 (MIPI) ----------
+    # ---------- HL1102 (MIPI / LVDS) ----------
     config AIC_SCREEN_VMAXC15_10_11
         bool "VMAXC15 10.11inch 480x1920"
         depends on AIC_BOARD_HL1102
         select AIC_USING_TOUCH
+
+    config AIC_SCREEN_VMAXA51_12_3
+        bool "VMAXA51 12.3inch 1920x720"
+        depends on AIC_BOARD_HL1102
+        select AIC_USING_TOUCH
+        select AIC_PANEL_CUSTOM_RESOLUTION
+
+    # Same model/SN and wiring as VMAXA51, but a different physical panel.
+    # All timing/LVDS/link-swap parameters are bound to this symbol below.
+    config AIC_SCREEN_VMAXA51_12_3_Z123011
+        bool "VMAXA51 12.3inch 1920x720 (Z123011-P50-LCM3)"
+        depends on AIC_BOARD_HL1102
+        select AIC_USING_TOUCH
+        select AIC_PANEL_CUSTOM_RESOLUTION
 
     # ---------- HL6067 (MIPI) ----------
     config AIC_SCREEN_VMAXC30_6_67
@@ -127,23 +145,8 @@ choice
         depends on AIC_BOARD_HL6011
 
     # ---------- HL6126 (LVDS) ----------
-    config AIC_SCREEN_VMAXA44_19
-        bool "VMAXA44 19inch 1920x360"
-        depends on AIC_BOARD_HL6126
-        select AIC_USING_TOUCH
-        select AIC_PANEL_CUSTOM_RESOLUTION
+    # 暂无屏型号
 
-    config AIC_SCREEN_VMAXA51_12_3
-        bool "VMAXA51 12.3inch 1920x720"
-        depends on AIC_BOARD_HL6126
-        select AIC_USING_TOUCH
-        select AIC_PANEL_CUSTOM_RESOLUTION
-
-    config AIC_SCREEN_VMAXC63_12_6
-        bool "VMAXC63 12.6inch 2560x666"
-        depends on AIC_BOARD_HL6126
-        select AIC_USING_TOUCH
-        select AIC_PANEL_CUSTOM_RESOLUTION
 endchoice
 
 # =====================================================================
@@ -153,7 +156,10 @@ endchoice
 source "bsp/artinchip/drv/display/Kconfig.profiles"
 source "bsp/artinchip/drv/display/Kconfig.orientation"
 
-# ---- JD9365 DSI panel: display timing ----
+# ---- Legacy JD9365 DSI panel parameters ----
+# VMAXC32 owns its timing, DSI and GPIO values in:
+# bsp/artinchip/drv/display/panel/vmax/
+# panel_sy_l06_vmax32_10.95_1200x1920.c
 config AIC_JD9365_PIXELCLOCK
     int
     default 70000000  if AIC_SCREEN_VMAXC16_9_16
@@ -161,7 +167,6 @@ config AIC_JD9365_PIXELCLOCK
     default 72000000  if AIC_SCREEN_VMAXA52_5_2
     default 75000000  if AIC_SCREEN_VMAXC50_6
     default 149000000 if AIC_SCREEN_VMAXC56_7
-    default 168168000 if AIC_SCREEN_VMAXC32_10_95
     default 60000000  if AIC_SCREEN_VMAXA27_7
     default 68600000  if AIC_SCREEN_VMAXC55_5_99
     default 76500000  if AIC_SCREEN_VMAXC57_7
@@ -181,7 +186,6 @@ config AIC_JD9365_HACTIVE
     default 720  if AIC_SCREEN_VMAXA52_5_2
     default 720  if AIC_SCREEN_VMAXC50_6
     default 1200 if AIC_SCREEN_VMAXC56_7
-    default 1200 if AIC_SCREEN_VMAXC32_10_95
     default 1024 if AIC_SCREEN_VMAXA27_7
     default 540  if AIC_SCREEN_VMAXC55_5_99
     default 800  if AIC_SCREEN_VMAXC57_7
@@ -199,7 +203,6 @@ config AIC_JD9365_HFRONT_PORCH
     default 120 if AIC_SCREEN_VMAXA52_5_2
     default 50  if AIC_SCREEN_VMAXC50_6
     default 100 if AIC_SCREEN_VMAXC56_7
-    default 48  if AIC_SCREEN_VMAXC32_10_95
     default 240 if AIC_SCREEN_VMAXA27_7
     default 160 if AIC_SCREEN_VMAXC55_5_99
     default 122 if AIC_SCREEN_VMAXC57_7
@@ -218,7 +221,6 @@ config AIC_JD9365_HBACK_PORCH
     default 40  if AIC_SCREEN_VMAXA52_5_2
     default 56  if AIC_SCREEN_VMAXC50_6
     default 32  if AIC_SCREEN_VMAXC56_7
-    default 48  if AIC_SCREEN_VMAXC32_10_95
     default 200 if AIC_SCREEN_VMAXA27_7
     default 140 if AIC_SCREEN_VMAXC55_5_99
     default 40  if AIC_SCREEN_VMAXC57_7
@@ -237,7 +239,6 @@ config AIC_JD9365_HSYNC_LEN
     default 3  if AIC_SCREEN_VMAXA52_5_2
     default 20 if AIC_SCREEN_VMAXC50_6
     default 12 if AIC_SCREEN_VMAXC56_7
-    default 4  if AIC_SCREEN_VMAXC32_10_95
     default 40 if AIC_SCREEN_VMAXA27_7
     default 100 if AIC_SCREEN_VMAXC55_5_99
     default 20 if AIC_SCREEN_VMAXC57_7
@@ -257,7 +258,6 @@ config AIC_JD9365_VACTIVE
     default 1280 if AIC_SCREEN_VMAXA52_5_2
     default 1440 if AIC_SCREEN_VMAXC50_6
     default 1920 if AIC_SCREEN_VMAXC56_7
-    default 1920 if AIC_SCREEN_VMAXC32_10_95
     default 600  if AIC_SCREEN_VMAXA27_7
     default 1092 if AIC_SCREEN_VMAXC55_5_99
     default 1280 if AIC_SCREEN_VMAXC57_7
@@ -276,7 +276,6 @@ config AIC_JD9365_VFRONT_PORCH
     default 40 if AIC_SCREEN_VMAXA52_5_2
     default 16 if AIC_SCREEN_VMAXC50_6
     default 18 if AIC_SCREEN_VMAXC56_7
-    default 200 if AIC_SCREEN_VMAXC32_10_95
     default 30 if AIC_SCREEN_VMAXA27_7
     default 16 if AIC_SCREEN_VMAXC55_5_99
     default 8  if AIC_SCREEN_VMAXC57_7
@@ -295,7 +294,6 @@ config AIC_JD9365_VBACK_PORCH
     default 40 if AIC_SCREEN_VMAXA52_5_2
     default 20 if AIC_SCREEN_VMAXC50_6
     default 20 if AIC_SCREEN_VMAXC56_7
-    default 32 if AIC_SCREEN_VMAXC32_10_95
     default 20 if AIC_SCREEN_VMAXA27_7
     default 92 if AIC_SCREEN_VMAXC55_5_99
     default 6  if AIC_SCREEN_VMAXC57_7
@@ -314,7 +312,6 @@ config AIC_JD9365_VSYNC_LEN
     default 4 if AIC_SCREEN_VMAXA52_5_2
     default 4 if AIC_SCREEN_VMAXC50_6
     default 2 if AIC_SCREEN_VMAXC56_7
-    default 4 if AIC_SCREEN_VMAXC32_10_95
     default 4 if AIC_SCREEN_VMAXA27_7
     default 16 if AIC_SCREEN_VMAXC55_5_99
     default 4 if AIC_SCREEN_VMAXC57_7
@@ -334,7 +331,6 @@ config AIC_JD9365_DSI_MODE
     default 0x24 if AIC_SCREEN_VMAXA52_5_2
     default 0x24 if AIC_SCREEN_VMAXC50_6
     default 0x24 if AIC_SCREEN_VMAXC56_7
-    default 0x24 if AIC_SCREEN_VMAXC32_10_95
     default 0x04 if AIC_SCREEN_VMAXA27_7        # BURST
     default 0x04 if AIC_SCREEN_VMAXC55_5_99
     default 0x24 if AIC_SCREEN_VMAXC57_7
@@ -356,7 +352,6 @@ config AIC_JD9365_DSI_LANE_NUM
     default 2 if AIC_SCREEN_VMAXA52_5_2
     default 2 if AIC_SCREEN_VMAXC50_6
     default 4 if AIC_SCREEN_VMAXC56_7
-    default 4 if AIC_SCREEN_VMAXC32_10_95
     default 4 if AIC_SCREEN_VMAXA27_7
     default 2 if AIC_SCREEN_VMAXC55_5_99
     default 4 if AIC_SCREEN_VMAXC57_7
@@ -375,8 +370,8 @@ config AIC_JD9365_RESET_PIN
     string
     default "PE.6"  if AIC_SCREEN_VMAXC16_9_16 || AIC_SCREEN_VMAX17_11_88 || \
                         AIC_SCREEN_VMAXA52_5_2 || AIC_SCREEN_VMAXC50_6 || \
-                        AIC_SCREEN_VMAXC56_7 || AIC_SCREEN_VMAXC32_10_95 || AIC_SCREEN_VMAXA27_7 || \
-                        AIC_SCREEN_VMAXC55_5_99 || AIC_SCREEN_VMAXC57_7
+                        AIC_SCREEN_VMAXC56_7 || AIC_SCREEN_VMAXC32_10_95 || AIC_SCREEN_VMAXC13_8_8 || \
+                        AIC_SCREEN_VMAXA27_7 || AIC_SCREEN_VMAXC55_5_99 || AIC_SCREEN_VMAXC57_7
     default "PE.14" if AIC_SCREEN_VMAXC59_14_5 || AIC_SCREEN_VMAXC54_12_6
     default "PE.11" if AIC_SCREEN_VMAXC15_10_11
     default "PD.6"  if AIC_SCREEN_VMAXC30_6_67
@@ -387,8 +382,8 @@ config AIC_JD9365_ON_PIN
     string
     default "PE.2"  if AIC_SCREEN_VMAXC16_9_16 || AIC_SCREEN_VMAX17_11_88 || \
                         AIC_SCREEN_VMAXA52_5_2 || AIC_SCREEN_VMAXC50_6 || \
-                        AIC_SCREEN_VMAXC56_7 || AIC_SCREEN_VMAXC32_10_95 || AIC_SCREEN_VMAXA27_7 || \
-                        AIC_SCREEN_VMAXC55_5_99 || AIC_SCREEN_VMAXC57_7
+                        AIC_SCREEN_VMAXC56_7 || AIC_SCREEN_VMAXC32_10_95 || AIC_SCREEN_VMAXC13_8_8 || \
+                        AIC_SCREEN_VMAXA27_7 || AIC_SCREEN_VMAXC55_5_99 || AIC_SCREEN_VMAXC57_7
     default "PE.3"  if AIC_SCREEN_VMAXC59_14_5 || AIC_SCREEN_VMAXC54_12_6
     default "PE.15" if AIC_SCREEN_VMAXC15_10_11
     default "PE.15" if AIC_SCREEN_VMAXC30_6_67
@@ -400,8 +395,8 @@ config AIC_JD9365_IOVCC_PIN
     string
     default "PE.1"  if AIC_SCREEN_VMAXC16_9_16 || AIC_SCREEN_VMAX17_11_88 || \
                         AIC_SCREEN_VMAXA52_5_2 || AIC_SCREEN_VMAXC50_6 || \
-                        AIC_SCREEN_VMAXC56_7 || AIC_SCREEN_VMAXC32_10_95 || AIC_SCREEN_VMAXA27_7 || \
-                        AIC_SCREEN_VMAXC55_5_99 || AIC_SCREEN_VMAXC57_7
+                        AIC_SCREEN_VMAXC56_7 || AIC_SCREEN_VMAXC32_10_95 || AIC_SCREEN_VMAXC13_8_8 || \
+                        AIC_SCREEN_VMAXA27_7 || AIC_SCREEN_VMAXC55_5_99 || AIC_SCREEN_VMAXC57_7
     default "PE.14" if AIC_SCREEN_VMAXC15_10_11
     default "NONE"
 
